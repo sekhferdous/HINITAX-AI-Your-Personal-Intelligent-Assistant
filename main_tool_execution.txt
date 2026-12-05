@@ -1,0 +1,442 @@
+﻿
+  main.py:79:from actions.background_monitor import (
+  main.py:80:    add_monitor, remove_monitor, list_monitors, check_all as monitor_check_all,
+  main.py:81:)
+  main.py:82:from actions.web_search        import _news as _fetch_news_sync
+  main.py:83:from memory.config_manager     import (
+  main.py:84:    get_brief_enabled, get_media_resolution, get_proactive_audio_enabled,
+  main.py:85:    get_push_to_talk_enabled, get_thinking_enabled, get_turn_tuning, get_voice,
+  main.py:86:    get_wake_word_enabled, save_wake_word_enabled,    get_input_device, get_output_device,
+  main.py:87:)
+  main.py:88:from core                     import gemini as _gemini
+  main.py:89:from core.plugin_loader        import discover_plugins
+  main.py:90:from core                      import undo as undo_stack
+> main.py:91:from core                      import confirm as confirm_gate
+  main.py:92:from core                      import audio_devices
+  main.py:93:from core.action_loader        import discover_actions
+  main.py:94:from core.echo                 import EchoGuard
+  main.py:95:from core.viseme               import VisemeStream
+  main.py:96:from core.wake_word            import (
+  main.py:97:    WakeWordDetector, is_ready as wake_is_ready, install_and_download as wake_install,
+  main.py:98:)
+  main.py:99:
+  main.py:100:# How long the assistant stays awake with no user speech before it auto-sleeps
+  main.py:101:# again (wake-word mode only).
+  main.py:102:WAKE_SLEEP_TIMEOUT = 120.0   # seconds (2 minutes)
+  main.py:103:
+  main.py:104:def get_base_dir():
+  main.py:105:    if getattr(sys, "frozen", False):
+  main.py:106:        return Path(sys.executable).parent
+  main.py:107:    return Path(__file__).resolve().parent
+  main.py:108:
+  main.py:109:BASE_DIR        = get_base_dir()
+  main.py:110:API_CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
+  main.py:111:PROMPT_PATH     = BASE_DIR / "core" / "prompt.txt"
+  main.py:677:        self._last_user_speech = time.monotonic()  # updated on every user utterance
+  main.py:678:        self._session_log: list[str] = []          # conversation turns for end-of-session summary
+  main.py:679:
+  main.py:680:        self._enhanced_live = True  # proactive audio; auto-disabled if the server rejects it
+  main.py:681:        self._tuned_live    = True  # turn-taking / media / thinking knobs; same fallback
+  main.py:682:
+  main.py:683:        _base_dir = Path(__file__).resolve().parent
+  main.py:684:        _inline_names = {t["name"] for t in TOOL_DECLARATIONS}
+  main.py:685:
+  main.py:686:        # File-backed tools: every actions/*.py with a TOOL dict, discovered the
+  main.py:687:        # same way plugins are. Reserved names = the inline tools above, so an
+  main.py:688:        # action can never shadow one.
+> main.py:689:        self._action_registry = discover_actions(
+  main.py:690:            actions_dir=_base_dir / "actions",
+  main.py:691:            reserved_names=_inline_names,
+  main.py:692:            logger=lambda msg: print(f"[Actions] {msg}"),
+  main.py:693:        )
+  main.py:694:
+  main.py:695:        # Plugins must not collide with either an inline tool or a discovered action.
+> main.py:696:        _core_names = _inline_names | self._action_registry.names()
+  main.py:697:        self._plugin_registry = discover_plugins(
+  main.py:698:            plugins_dir=_base_dir / "plugins",
+  main.py:699:            core_tool_names=_core_names,
+  main.py:700:            # Console gets the full boot transcript; the activity log gets only
+  main.py:701:            # what the user has to know about. Every plugin loading correctly is
+  main.py:702:            # the expected case and does not belong in their conversation.
+  main.py:703:            logger=lambda msg: print(f"[Plugins] {msg}"),
+  main.py:704:            notify=lambda msg: self.ui.write_log(f"SYS: {msg}"),
+  main.py:705:        )
+  main.py:706:        self.ui.get_plugins = self._plugin_registry.list_for_ui
+  main.py:707:        self.ui.get_plugin_settings = self._plugin_registry.settings_schemas  # ⚙ settings tab
+  main.py:708:        self.ui.request_say = self.plugin_say   # plugins: mid-task speech channel
+  main.py:709:
+  main.py:710:        # Tool access for plugins that ORCHESTRATE other tools rather than doing
+  main.py:711:        # a job themselves — screen_agent is the first, and the reason this
+  main.py:712:        # exists. A plan that can route "open the browser" to `open_app` instead
+  main.py:713:        # of hunting for a desktop icon is both faster and far more likely to
+  main.py:714:        # work, and the only thing standing in the way was that a plugin had no
+  main.py:715:        # way to reach the registries. They hang on the UI object like every
+  main.py:716:        # other capability plugins are given: request_say, get_plugins, the
+  main.py:875:
+  main.py:876:        Built from the same two registries the model's own tool list comes
+  main.py:877:        from, so a planner reading this sees exactly what the assistant can
+  main.py:878:        actually do — no second list to keep in step, and a plugin dropped in
+  main.py:879:        tomorrow appears here on the next launch without anybody editing this
+  main.py:880:        method.
+  main.py:881:
+  main.py:882:        The budget metadata is left on. It is stripped before anything reaches
+  main.py:883:        a vendor API, but a planner choosing between tools benefits from the
+  main.py:884:        short `brief` when a description runs long.
+  main.py:885:        """
+  main.py:886:        try:
+> main.py:887:            return (self._action_registry.get_tool_declarations()
+> main.py:888:                    + self._plugin_registry.get_tool_declarations())
+  main.py:889:        except Exception as e:
+  main.py:890:            print(f"[ToolCatalog] {e}")
+  main.py:891:            return []
+  main.py:892:
+  main.py:893:    def _run_tool_for_plugin(self, name: str, parameters: dict) -> str:
+  main.py:894:        """Run one of the assistant's tools on behalf of an orchestrating plugin.
+  main.py:895:
+> main.py:896:        WHY THIS IS NOT `_execute_tool`
+  main.py:897:            That one belongs to the conversation: it feeds results back into the
+  main.py:898:            Live session, honours per-tool scheduling, and runs inside the
+  main.py:899:            receive loop. A plugin calling it would be injecting turns into the
+  main.py:900:            conversation from a worker thread on behalf of a step the user never
+  main.py:901:            asked about individually.
+  main.py:902:
+  main.py:903:            This is the plain version: run the tool, hand back what it said, let
+  main.py:904:            the caller decide what any of it means. The plugin is already
+  main.py:905:            narrating its own progress.
+  main.py:906:        """
+  main.py:907:        # Failures are written in core/outcome's vocabulary, because that is what
+  main.py:908:        # the caller reads. A plain "Tool 'x' failed" sentence was counted as a
+  main.py:909:        # tool that RAN by the screen agent, which only recognises status lines.
+  main.py:910:        from core import outcome
+  main.py:911:        parameters = parameters or {}
+  main.py:912:        try:
+> main.py:913:            if self._action_registry.has(name):
+> main.py:914:                return self._action_registry.run(name, parameters,
+  main.py:915:                                                 {"player": self.ui})
+  main.py:916:            if self._plugin_registry.has(name):
+> main.py:917:                return self._plugin_registry.run(name, parameters,
+  main.py:918:                                                 player=self.ui,
+  main.py:919:                                                 session_memory=None)
+  main.py:920:        except Exception as e:
+  main.py:921:            return outcome.failed(name, f"the tool raised an error: {e}")
+  main.py:922:        return outcome.failed(name, "no tool with this name is available")
+  main.py:923:
+  main.py:924:    # ── Leaving ─────────────────────────────────────────────────────────────────
+  main.py:925:    # Closing the window used to end the process on the spot: the thread holding
+  main.py:926:    # the conversation is a daemon and died with the window, so the session
+  main.py:927:    # summary — the "last time we talked about…" line the next briefing opens
+  main.py:928:    # with — was only written when the user said "shut down" out loud. Both ways
+  main.py:929:    # out now go through here, and every step on the way is bounded.
+  main.py:930:
+  main.py:931:    def _keep_task(self, task: asyncio.Task) -> asyncio.Task:
+  main.py:932:        """Hold a reference to a fire-and-forget task: the event loop keeps only
+  main.py:933:        a weak one, and a task collected mid-run simply never finishes."""
+  main.py:934:        tasks = self.__dict__.setdefault("_bg_tasks", set())
+  main.py:935:        tasks.add(task)
+  main.py:936:        task.add_done_callback(tasks.discard)
+  main.py:937:        return task
+  main.py:1413:            f"[IDENTITY]\n"
+  main.py:1414:            f"Your name is {self._asst_name}. "
+  main.py:1415:            f"Always refer to yourself as {self._asst_name}.\n"
+  main.py:1416:            f"{_addr}\n\n"
+  main.py:1417:        )
+  main.py:1418:
+  main.py:1419:        # Everything the model is told about *itself* is derived here, not
+  main.py:1420:        # written into prompt.txt: the name comes from config, the platform from
+  main.py:1421:        # the host, the capability list from the registries that were just
+  main.py:1422:        # discovered. Rename the assistant, add a plugin or move to another OS
+  main.py:1423:        # and this follows without anyone editing a prompt.
+  main.py:1424:        _all_decls = (TOOL_DECLARATIONS
+> main.py:1425:                      + self._action_registry.get_tool_declarations()
+> main.py:1426:                      + self._plugin_registry.get_tool_declarations())
+  main.py:1427:
+  main.py:1428:        # An engine that cannot do something is not offered the tool for it.
+  main.py:1429:        #
+  main.py:1430:        # This is why capabilities are data rather than a pile of conditions: the
+  main.py:1431:        # SAME filtering feeds `_describe_limits` two lines below, through
+  main.py:1432:        # `_names`, so an engine with no eyes ends up with the model being TOLD
+  main.py:1433:        # it cannot see. Without that it would be handed a tool it cannot serve,
+  main.py:1434:        # call it, get nothing back, and describe a screen it never received.
+  main.py:1435:        #
+  main.py:1436:        # `self._engine_caps is None` is Gemini Live and skips all of it, so the
+  main.py:1437:        # declaration list is byte-for-byte what it has always been.
+  main.py:1438:        if self._engine_caps is not None:
+  main.py:1439:            _caps = self._engine_caps
+  main.py:1440:            _blocked = set()
+  main.py:1441:            if not _caps.get("vision"):
+  main.py:1442:                _blocked |= {"screen_process", "close_camera"}
+  main.py:1443:            if not _caps.get("tools"):
+  main.py:1444:                _blocked = {(d.get("name") if isinstance(d, dict)
+  main.py:1445:                             else getattr(d, "name", "")) for d in _all_decls}
+  main.py:1446:            if _blocked:
+  main.py:1562:
+  main.py:1563:        # Thinking is left at the server default deliberately. Forcing the budget
+  main.py:1564:        # to zero was measured on gemini-3.1-flash-live over interleaved trials
+  main.py:1565:        # and did not make the first word arrive sooner — this model does not
+  main.py:1566:        # appear to deliberate on the Live path, so pinning the field only adds a
+  main.py:1567:        # way for a future release to behave differently. Set "thinking_enabled"
+  main.py:1568:        # in config/api_keys.json to true to let it reason instead.
+  main.py:1569:        if get_thinking_enabled():
+  main.py:1570:            out["thinking_config"] = types.ThinkingConfig(thinking_budget=-1)
+  main.py:1571:
+  main.py:1572:        return out
+  main.py:1573:
+> main.py:1574:    async def _execute_tool(self, fc) -> types.FunctionResponse:
+  main.py:1575:        name = fc.name
+  main.py:1576:        args = dict(fc.args or {})
+  main.py:1577:
+  main.py:1578:        print(f"[JARVIS] 🔧 {name}  {args}")
+  main.py:1579:        _t_tool = time.monotonic()
+  main.py:1580:        self.ui.set_state("THINKING")
+  main.py:1581:
+  main.py:1582:
+  main.py:1583:        if name == "save_memory":
+  main.py:1584:            category = args.get("category", "notes")
+  main.py:1585:            key      = args.get("key", "")
+  main.py:1586:            value    = args.get("value", "")
+  main.py:1587:            if key and value:
+  main.py:1588:                update_memory({category: {key: {"value": value}}})
+  main.py:1589:                print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
+  main.py:1590:            if not self.ui.muted:
+  main.py:1591:                self.ui.set_state("LISTENING")
+  main.py:1592:            return types.FunctionResponse(
+  main.py:1593:                id=fc.id, name=name,
+  main.py:1594:                response={"result": "ok", "silent": True}
+  main.py:1694:                                with self._speaking_lock:
+  main.py:1695:                                    if not self._is_speaking:
+  main.py:1696:                                        break
+  main.py:1697:                                await asyncio.sleep(0.2)
+  main.py:1698:                            await asyncio.sleep(0.4)
+  main.py:1699:                        except Exception:
+  main.py:1700:                            await asyncio.sleep(1.5)
+  main.py:1701:                    await asyncio.gather(_goodbye(), self._wrap_up())
+  main.py:1702:                    self._stop_engines()
+  main.py:1703:                    _exit_process(0)
+  main.py:1704:                self._keep_task(asyncio.create_task(_do_shutdown()))
+  main.py:1705:
+> main.py:1706:            elif self._action_registry.has(name):
+  main.py:1707:                # file_processor: fall back to the currently-uploaded file when none is given
+  main.py:1708:                if name == "file_processor" and not args.get("file_path") and self.ui.current_file:
+  main.py:1709:                    args["file_path"] = self.ui.current_file
+  main.py:1710:                # dev_agent: a folder in the upload box is where the work goes.
+  main.py:1711:                #
+  main.py:1712:                # Decided HERE, not left to the model. Told plainly in the tool
+  main.py:1713:                # description, it still answered "create a quiz plugin" with
+  main.py:1714:                # mode='build' — a brand-new project in Desktop/JarvisProjects,
+  main.py:1715:                # nowhere near the folder the user had just handed it. Somebody
+  main.py:1716:                # who loads a folder and asks for something means "in this
+  main.py:1717:                # folder", so every coding request goes there; clearing the
+  main.py:1718:                # upload box (✕) is how to ask for a separate new project.
+  main.py:1719:                if (name == "dev_agent" and not args.get("folder")
+  main.py:1720:                        and self.ui.current_file
+  main.py:1721:                        and Path(self.ui.current_file).is_dir()
+  main.py:1722:                        and str(args.get("mode") or "").lower() != "status"):
+  main.py:1723:                    args["folder"] = self.ui.current_file
+  main.py:1724:                    args["mode"] = "improve"
+  main.py:1725:                _ctx = {"player": self.ui, "speak": self.speak,
+  main.py:1726:                        "response": None, "session_memory": None}
+> main.py:1727:                r = await loop.run_in_executor(None, lambda: self._action_registry.run(name, args, _ctx))
+  main.py:1728:                result = r or "Done."
+  main.py:1729:                # web_search: mirror results to the on-screen content panel
+  main.py:1730:                if (name == "web_search" and r
+  main.py:1731:                        and not r.startswith("No results")
+  main.py:1732:                        and not r.startswith("Search failed")):
+  main.py:1733:                    _mode  = args.get("mode", "search")
+  main.py:1734:                    _query = args.get("query") or ", ".join(args.get("items", []))
+  main.py:1735:                    _label = f"{_mode.upper()} — {_query[:38]}" if _query else _mode.upper()
+  main.py:1736:                    # unwrap: the untrusted markers are for the MODEL. Showing
+  main.py:1737:                    # them to the person who asked for the search is the
+  main.py:1738:                    # machinery leaking into the interface.
+  main.py:1739:                    self.ui.show_content(_label, outcome.unwrap(r))
+  main.py:1740:
+  main.py:1741:            else:
+  main.py:1742:                if self._plugin_registry.has(name):
+  main.py:1743:                    r = await loop.run_in_executor(
+  main.py:1744:                        None,
+> main.py:1745:                        lambda: self._plugin_registry.run(name, args, player=self.ui, session_memory=None)
+  main.py:1746:                    )
+  main.py:1747:                    result = r or "Done."
+  main.py:1748:                else:
+  main.py:1749:                    result = f"Unknown tool: {name}"
+  main.py:1750:
+  main.py:1751:        except Exception as e:
+  main.py:1752:            result = f"Tool '{name}' failed: {e}"
+  main.py:1753:            traceback.print_exc()
+  main.py:1754:            self.speak_error(name, e)
+  main.py:1755:
+  main.py:1756:        if not self.ui.muted:
+  main.py:1757:            self.ui.set_state("LISTENING")
+  main.py:1758:
+  main.py:1759:        # How long the tool itself took. A long silence after a tool call is
+  main.py:1760:        # either this number or the model's own time before and after it — and
+  main.py:1761:        # without it the two look identical from the outside.
+  main.py:1762:        print(f"[JARVIS] 📤 {name} ({(time.monotonic() - _t_tool) * 1000:.0f} ms) "
+  main.py:1763:              f"→ {str(result)[:80]}")
+  main.py:1764:
+  main.py:1765:        # A tool that declared itself NON_BLOCKING also says when its answer may
+  main.py:1766:        # re-enter the conversation. Without this the model finishes whatever it
+  main.py:1767:        # was saying and then reads the result out on top of it — which, for
+  main.py:1768:        # something like a phone call already ringing, is exactly the noise the
+  main.py:1769:        # non-blocking call was meant to avoid. Tools that declared nothing get
+  main.py:1770:        # the API default and behave as they always have.
+> main.py:1771:        _sched = (self._action_registry.scheduling(name)
+  main.py:1772:                  or self._plugin_registry.scheduling(name))
+  main.py:1773:        _extra = {"scheduling": _sched} if _sched else {}
+  main.py:1774:        return types.FunctionResponse(
+  main.py:1775:            id=fc.id, name=name,
+  main.py:1776:            response={"result": result},
+  main.py:1777:            **_extra
+  main.py:1778:        )
+  main.py:1779:
+  main.py:1780:    async def _send_realtime(self):
+  main.py:1781:        while True:
+  main.py:1782:            msg = await self.out_queue.get()
+  main.py:1783:            # Gemini 3.x Live rejects the old realtime_input.media_chunks field
+  main.py:1784:            # (what `media=...` maps to) and closes the socket with a 1007. Send
+  main.py:1785:            # mic / phone PCM through the new `audio` field instead. Queue items
+  main.py:1786:            # are {"data": <bytes>, "mime_type": <str>} from _listen_audio and
+  main.py:1787:            # the phone relay.
+  main.py:1788:            await self.session.send_realtime_input(
+  main.py:1789:                audio=types.Blob(
+  main.py:1790:                    data=msg["data"],
+  main.py:1791:                    mime_type=msg.get("mime_type", "audio/pcm"),
+  main.py:2065:                                    }))
+  main.py:2066:                            out_buf = []
+  main.py:2067:
+  main.py:2068:                            if self._vision_close_pending:
+  main.py:2069:                                # This turn_complete IS the vision answer — close camera + release busy flag
+  main.py:2070:                                self._vision_close_pending = False
+  main.py:2071:                                self._vision_busy = False
+  main.py:2072:                                async def _cam_close():
+  main.py:2073:                                    await asyncio.sleep(2.0)
+  main.py:2074:                                    self.ui.stop_camera_stream()
+  main.py:2075:                                self._keep_task(asyncio.create_task(_cam_close()))
+  main.py:2076:
+> main.py:2077:                    if response.tool_call:
+  main.py:2078:                        fn_responses = []
+> main.py:2079:                        for fc in response.tool_call.function_calls:
+  main.py:2080:                            print(f"[JARVIS] 📞 {fc.name}")
+> main.py:2081:                            fr = await self._execute_tool(fc)
+  main.py:2082:                            fn_responses.append(fr)
+  main.py:2083:                        await self.session.send_tool_response(
+  main.py:2084:                            function_responses=fn_responses
+  main.py:2085:                        )
+  main.py:2086:                        await self._flush_pending_vision()
+  main.py:2087:        except Exception as e:
+  main.py:2088:            print(f"[JARVIS] ❌ Recv: {e}")
+  main.py:2089:            traceback.print_exc()
+  main.py:2090:            raise
+  main.py:2091:
+  main.py:2092:    async def _play_audio(self):
+  main.py:2093:        print("[JARVIS] 🔊 Play started")
+  main.py:2094:
+  main.py:2095:        _spk_name = get_output_device()
+  main.py:2096:        _spk_dev  = audio_devices.resolve(_spk_name, "output")
+  main.py:2097:        if _spk_dev is not None:
+  main.py:2098:            print(f"[JARVIS] 🔊 Output device: {_spk_name}")
+  main.py:2099:
+  main.py:2100:        def _open_spk(dev):
+  main.py:2101:            st = sd.RawOutputStream(
+  main.py:2689:        self._engine = engine
+  main.py:2690:        try:
+  main.py:2691:            yield engine
+  main.py:2692:        finally:
+  main.py:2693:            self._engine = None
+  main.py:2694:            await engine.close()
+  main.py:2695:
+  main.py:2696:    async def run(self):
+  main.py:2697:        self._loop = asyncio.get_event_loop()
+  main.py:2698:        self._reconnect_event = asyncio.Event()
+  main.py:2699:
+  main.py:2700:        # ── Wire the shared core services to the interface ───────────────────
+> main.py:2701:        # The confirmation gate is useless without a way to ask, and a memory
+  main.py:2702:        # trim is invisible without a way to say so. Both are bound once here
+  main.py:2703:        # rather than passed down through every action signature.
+> main.py:2704:        confirm_gate.bind(
+> main.py:2705:            show = self.ui.show_confirm,
+> main.py:2706:            hide = self.ui.hide_confirm,
+  main.py:2707:            log  = self.ui.write_log,
+  main.py:2708:        )
+  main.py:2709:        set_trim_notifier(self.ui.write_log)
+  main.py:2710:
+  main.py:2711:        # Tell the device picker the exact rates the streams open at, from the
+  main.py:2712:        # constants that actually open them — so it can never list a device that
+  main.py:2713:        # cannot be opened at them.
+  main.py:2714:        audio_devices.configure(SEND_SAMPLE_RATE, RECEIVE_SAMPLE_RATE)
+  main.py:2715:
+  main.py:2716:        # Enumerate audio devices off-thread. The settings drawer must never pay
+  main.py:2717:        # for host-API enumeration on the Qt thread.
+  main.py:2718:        audio_devices.prefetch()
+  main.py:2719:
+  main.py:2720:        # Start dashboard (optional — needs: pip install fastapi "uvicorn[standard]" cryptography)
+  main.py:2721:        try:
+  main.py:2722:            from dashboard.server import DashboardServer
+  main.py:2723:            self._dashboard = DashboardServer()
+  main.py:2724:            self._dashboard.set_connect_callback(self._on_phone_connected)
+  main.py:2725:            self._keep_task(asyncio.create_task(self._dashboard.serve()))
+  main.py:2726:            # Runs for the whole lifetime, not just inside an active session
+  main.py:2896:                    elif not self._briefing_sent and get_brief_enabled() and self._awake:
+  main.py:2897:                        self._briefing_sent = True
+  main.py:2898:                        tg.create_task(self._send_startup_briefing())
+  main.py:2899:
+  main.py:2900:            except KeyboardInterrupt:
+  main.py:2901:                raise
+  main.py:2902:            except SystemExit:
+  main.py:2903:                raise
+  main.py:2904:            except BaseException as e:
+  main.py:2905:                # Catches both Exception and BaseExceptionGroup (Python 3.11+
+  main.py:2906:                # TaskGroup raises BaseExceptionGroup when tasks are cancelled
+  main.py:2907:                # externally, which `except Exception` would miss, letting the
+> main.py:2908:                # exception escape the while-loop and causing asyncio.run() to
+  main.py:2909:                # start shutdown — resulting in "executor after shutdown" errors).
+  main.py:2910:                # Voluntary reconnect (voice change) — not an error. Rebuild the
+  main.py:2911:                # session immediately with no backoff and no scary logs.
+  main.py:2912:                if _is_reconnect_signal(e):
+  main.py:2913:                    print("[JARVIS] Voluntary reconnect requested.")
+  main.py:2914:                    if not _keep_context_of(e):
+  main.py:2915:                        # A deliberate clean slate (voice change) — drop the
+  main.py:2916:                        # handle so the next connect really does start empty.
+  main.py:2917:                        self._resume_handle = None
+  main.py:2918:                    self._conn_backoff = 0
+  main.py:2919:                    continue
+  main.py:2920:
+  main.py:2921:                # A resumption handle the server will not accept — expired, or
+  main.py:2922:                # belonging to a session it has since dropped. Without this, the
+  main.py:2923:                # same dead handle would be replayed on every retry and the
+  main.py:2924:                # assistant would never come back at all: the feature meant to
+  main.py:2925:                # survive a reconnect would be the thing preventing one. Drop it
+  main.py:2926:                # once and let the next attempt start clean.
+  main.py:2927:                if _resumed_with and (
+  main.py:2928:                    "resum" in str(e).lower()
+  main.py:3049:    _os._exit(code)
+  main.py:3050:
+  main.py:3051:
+  main.py:3052:def main():
+  main.py:3053:    ui = JarvisUI("face.png")
+  main.py:3054:    holder: dict = {}
+  main.py:3055:
+  main.py:3056:    def runner():
+  main.py:3057:        ui.wait_for_api_key()
+  main.py:3058:        jarvis = JarvisLive(ui)
+  main.py:3059:        holder["jarvis"] = jarvis
+  main.py:3060:        try:
+> main.py:3061:            asyncio.run(jarvis.run())
+  main.py:3062:        except KeyboardInterrupt:
+  main.py:3063:            print("\n🔴 Shutting down...")
+  main.py:3064:
+  main.py:3065:    threading.Thread(target=runner, daemon=True).start()
+  main.py:3066:    ui.root.mainloop()
+  main.py:3067:
+  main.py:3068:    # The window is closed: write the session summary, stop the engines, go.
+  main.py:3069:    jarvis = holder.get("jarvis")
+  main.py:3070:    if jarvis is not None:
+  main.py:3071:        try:
+  main.py:3072:            jarvis.finish()
+  main.py:3073:        except Exception as e:
+  main.py:3074:            print(f"[JARVIS] finish: {e!r}")
+  main.py:3075:    _exit_process(0)
+  main.py:3076:
+  main.py:3077:if __name__ == "__main__":
+  main.py:3078:    main()
+
+
